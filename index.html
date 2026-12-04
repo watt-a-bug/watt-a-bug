@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0c1715">
+<title>Watt-a-Bug · Circuit puzzle</title>
+<style>
+  :root{color-scheme:dark;--background:#0c1715;--panel:#12211d;--text:#eef7e9;--mute:#a5bab0;--line:#365148;--wire:#759488;--live:#b6ef79;--gold:#ffd489;font:16px/1.45 system-ui,sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 65% 0%,#1f392e 0%,transparent 48%),var(--background);color:var(--text)}
+  main{width:min(100% - 32px,900px);margin:0 auto;padding:34px 0 40px}
+  a{color:#b9e3cc;text-underline-offset:.24em}
+  header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:14px;gap:12px}
+  header strong{font-family:ui-monospace,monospace;letter-spacing:.02em}
+  header a{font-size:.86rem}
+  .layout{display:grid;grid-template-columns:1fr minmax(290px,450px);gap:clamp(22px,5vw,58px);align-items:center;margin-top:36px}
+  h1{font-size:clamp(3rem,7vw,5.4rem);line-height:.94;letter-spacing:-.07em;margin:0 0 20px;max-width:7ch}
+  .intro p{font-size:clamp(1rem,2.5vw,1.16rem);color:var(--mute);max-width:31ch;margin:0}
+  .panel{border:1px solid var(--line);border-radius:20px;background:var(--panel);padding:clamp(12px,4vw,22px);box-shadow:0 18px 50px #0004}
+  .stats{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:13px;font-family:ui-monospace,monospace;font-size:.78rem;color:var(--mute)}
+  #level{color:var(--gold)}
+  #board{display:grid;grid-template-columns:repeat(var(--size),1fr);gap:4px;padding:5px;border:1px solid var(--line);border-radius:12px;background:#0d1916}
+  .tile{position:relative;aspect-ratio:1;min-width:0;border:1px solid #354a42;background:#1b2c26;color:var(--wire);border-radius:8px;padding:0;cursor:pointer}
+  button:focus-visible,a:focus-visible{outline:3px solid var(--gold);outline-offset:2px;z-index:1}
+  .tile:hover:not(:disabled){background:#283d34}
+  .tile:disabled{cursor:default;opacity:1}
+  .tile[data-powered="true"]{color:var(--live);background:#253a26}
+  .trace{position:absolute;inset:0;pointer-events:none}
+  .wire,.contact{position:absolute;background:currentColor}
+  .wire{width:12%;height:53%;left:44%;top:0}
+  .wire.east{width:53%;height:12%;left:47%;top:44%}
+  .wire.south{top:47%}
+  .wire.west{width:53%;height:12%;left:0;top:44%}
+  .contact{width:19%;height:19%;top:40.5%;left:40.5%;border-radius:50%}
+  .terminal{position:absolute;display:grid;place-items:center;inset:24%;background:#14251e;color:var(--gold);border:1px solid currentColor;border-radius:50%;font:700 clamp(.65rem,2.4vw,1.06rem)/1 ui-monospace,monospace}
+  .target[data-powered="true"] .terminal{color:var(--live);box-shadow:0 0 16px #b6ef7980}
+  .legend{display:flex;flex-wrap:wrap;gap:.25rem 1rem;color:var(--mute);font-size:.78rem;margin-top:10px}
+  .legend strong{color:var(--gold)}
+  #message{font-weight:650;min-height:1.45em;margin:16px 0 9px;color:var(--live)}
+  .actions{display:flex;flex-wrap:wrap;gap:8px}
+  .actions button{font:inherit;font-weight:650;border-radius:9px;padding:7px 12px;min-height:42px;border:1px solid #52665b;background:#1b2e26;color:var(--text);cursor:pointer}
+  #next{background:var(--live);border-color:var(--live);color:#132419}
+  [hidden]{display:none!important}
+  @media(max-width:700px){main{padding-top:20px}.layout{grid-template-columns:1fr;margin-top:24px;gap:20px}.intro h1{max-width:none;margin-bottom:10px}.intro p{max-width:42ch}.panel{max-width:450px;width:100%;justify-self:center}}
+</style>
+<main>
+  <header><strong>WATT-A-BUG</strong><a href="https://github.com/watt-a-bug">GitHub profile</a></header>
+  <div class="layout">
+    <section class="intro" aria-labelledby="title">
+      <h1 id="title">Fix the circuit.</h1>
+      <p>Rotate the wire tiles to connect the battery to the lamp. Solve all three boards in as few moves as you can.</p>
+    </section>
+    <section class="panel" aria-label="Circuit puzzle">
+      <div class="stats"><span id="level"></span><span id="moves"></span></div>
+      <div id="board" role="group" aria-label="Circuit board"></div>
+      <div class="legend"><span><strong>+</strong> Battery</span><span><strong>L</strong> Lamp</span><span>Green wires carry power</span></div>
+      <p id="message" role="status"></p>
+      <div class="actions"><button type="button" id="reset">Reset board</button><button type="button" id="next" hidden>Next board</button></div>
+    </section>
+  </div>
+</main>
+<script>
+  'use strict';
+  const levels = [
+    {size:4, route:[4,5,6,2,3,7,11]},
+    {size:5, route:[10,11,16,17,12,7,8,13,14]},
+    {size:5, route:[20,21,16,11,12,13,18,23,24,19,14,9,4]},
+  ];
+  const directions = ['north','east','south','west'];
+  const rowOffsets = [-1,0,1,0];
+  const colOffsets = [0,1,0,-1];
+  const board = document.querySelector('#board');
+  const levelLabel = document.querySelector('#level');
+  const movesLabel = document.querySelector('#moves');
+  const message = document.querySelector('#message');
+  const next = document.querySelector('#next');
+  const reset = document.querySelector('#reset');
+  let level = 0;
+  let size, source, target, pieces, tiles, moves, total, solved;
+  total = 0;
+
+  function neighbor(index, direction) {
+    const row = Math.floor(index / size) + rowOffsets[direction];
+    const col = index % size + colOffsets[direction];
+    return row < 0 || col < 0 || row >= size || col >= size ? -1 : row * size + col;
+  }
+
+  function rotate(mask, turns = 1) {
+    for (let i = 0; i < turns; i++) mask = ((mask << 1) & 15) | (mask >> 3);
+    return mask;
+  }
+
+  function poweredTiles() {
+    const powered = new Set([source]);
+    for (const tile of powered) {
+      directions.forEach((_, direction) => {
+        if (!(pieces[tile] & (1 << direction))) return;
+        const other = neighbor(tile, direction);
+        if (other >= 0 && pieces[other] & (1 << ((direction + 2) % 4))) powered.add(other);
+      });
+    }
+    return powered;
+  }
+
+  function update() {
+    const powered = poweredTiles();
+    solved = powered.has(target);
+    movesLabel.textContent = `Moves ${moves}`;
+    tiles.forEach((tile, index) => {
+      const exits = directions.filter((_, direction) => pieces[index] & (1 << direction));
+      const isTerminal = index === source || index === target;
+      const label = index === source ? 'Battery' : index === target ? 'Lamp' : 'Rotate wire';
+      tile.setAttribute('aria-label', `${label}, row ${Math.floor(index / size) + 1}, column ${index % size + 1}, ${exits.join(' and ')}`);
+      tile.dataset.powered = powered.has(index);
+      tile.disabled = isTerminal;
+      const trace = tile.firstElementChild;
+      trace.replaceChildren(...exits.map(direction => {
+        const wire = document.createElement('span');
+        wire.className = 'wire ' + direction;
+        return wire;
+      }));
+      const contact = document.createElement('span');
+      contact.className = 'contact';
+      trace.append(contact);
+    });
+    const final = level === levels.length - 1;
+    message.textContent = solved ? (final ? `All three solved in ${total + moves} moves!` : 'Lamp on!') : '';
+    next.hidden = !solved;
+    next.textContent = final ? 'Play again' : 'Next board';
+  }
+
+  function startBoard() {
+    const route = levels[level].route;
+    size = levels[level].size;
+    source = route[0];
+    target = route.at(-1);
+    moves = 0;
+    board.style.setProperty('--size', size);
+    levelLabel.textContent = `Board ${level + 1} / ${levels.length}`;
+    const decoys = [3,5,6,9,10,12];
+    pieces = Array.from({length:size * size}, (_, i) => decoys[(i * 5 + level) % decoys.length]);
+    route.forEach((tile, i) => {
+      const neighbors = [route[i - 1], route[i + 1]].filter(Number.isInteger);
+      let connections = 0;
+      directions.forEach((_, d) => {if (neighbors.includes(neighbor(tile, d))) connections |= 1 << d;});
+      pieces[tile] = i === 0 || i === route.length - 1 ? connections : rotate(connections, i % 3 + 1);
+    });
+    while (poweredTiles().has(target)) pieces[route[1]] = rotate(pieces[route[1]]);
+    tiles = pieces.map((_, index) => {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'tile';
+      const trace = document.createElement('span');
+      trace.className = 'trace';
+      trace.setAttribute('aria-hidden','true');
+      tile.append(trace);
+      if (index === source || index === target) {
+        const terminal = document.createElement('span');
+        terminal.className = 'terminal';
+        terminal.textContent = index === source ? '+' : 'L';
+        terminal.setAttribute('aria-hidden','true');
+        tile.append(terminal);
+        if (index === target) tile.classList.add('target');
+      }
+      tile.addEventListener('click', () => {
+        if (solved) {next.focus();return;}
+        pieces[index] = rotate(pieces[index]);
+        moves++;
+        update();
+      });
+      return tile;
+    });
+    board.replaceChildren(...tiles);
+    update();
+  }
+
+  reset.addEventListener('click', startBoard);
+  next.addEventListener('click', () => {
+    total += moves;
+    level = (level + 1) % levels.length;
+    if (!level) total = 0;
+    startBoard();
+    tiles.find(tile => !tile.disabled).focus();
+  });
+  startBoard();
+</script>
